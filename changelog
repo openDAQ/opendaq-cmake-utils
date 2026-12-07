@@ -1,3 +1,6 @@
+## v1.1.5
+ - `opendaq_dependency(... PATCH_FILES)` refetches a dependency patched for another version or with other patches: `.patched` records the repository or URL, the tag or URL hash and the hashes of the patch files, and on a mismatch the sources and their sub-build are removed (CMake failed to update patched sources to another tag at `git stash pop`)
+
 ## v1.1.4
  - Patch the fetched Boost 1.82: Boost.Locale's `source_group(TREE)` takes `include/boost/locale.hpp`, outside its root, an error since CMake 4.5 (boostorg/locale#273, in no Boost release yet)
  - Apply to a fetched Boost the patches in `cmake/patches/boost/<OPENDAQ_BOOST_REQUIRED_VERSION>/`, none for another version; `OPENDAQ_BOOST_PATCH=OFF` applies none
