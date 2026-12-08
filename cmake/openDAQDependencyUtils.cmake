@@ -44,11 +44,23 @@ endmacro()
 # Fetched sources keep the patches applied to them, recorded in their .patched file. CMake cannot
 # update such sources to another version, and with other patches they would keep the old ones.
 # This function removes the fetched sources of 'name' and their sub-build when .patched records
-# another 'patch_id', so that FetchContent fetches and patches them again.
+# another 'patch_id', so that FetchContent fetches and patches them again. It keeps the sources
+# when FetchContent would not fetch them again: when they are given from outside, already populated
+# by an earlier declaration, which wins, or when FetchContent is fully disconnected.
 #
 function(opendaq_remove_stale_patched_dependency NAME PATCH_ID)
+    if (FETCHCONTENT_FULLY_DISCONNECTED)
+        return()
+    endif()
+
     string(TOUPPER "${NAME}" NAME_UPPER)
     if (FETCHCONTENT_SOURCE_DIR_${NAME_UPPER})
+        return()
+    endif()
+
+    FetchContent_GetProperties(${NAME})
+    string(TOLOWER "${NAME}" NAME_LOWER)
+    if (${NAME_LOWER}_POPULATED)
         return()
     endif()
 
