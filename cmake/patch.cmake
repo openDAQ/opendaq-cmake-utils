@@ -10,11 +10,11 @@ set(DO_PATCH OFF)
 set(PATCH_FILE ${CMAKE_SOURCE_DIR}/.patched)
 
 if (EXISTS "${PATCH_FILE}")
-    file(STRINGS .patched PATCHED_VERSION)
-    if (NOT PATCHED_VERSION STREQUAL REQUIRED_VERSION)
+    file(READ "${PATCH_FILE}" PATCHED_ID)
+    if (NOT PATCHED_ID STREQUAL PATCH_ID)
         set(DO_PATCH ON)
 
-        message(WARNING "Already patched previous version: ${PATCHED_VERSION}. Cleaning up.")
+        message(WARNING "Already patched previous version: ${PATCHED_ID}. Cleaning up.")
         execute_process(
             COMMAND ${GIT_EXECUTABLE} clean -d  -fx
             OUTPUT_VARIABLE CONSOLE_OUTPUT
@@ -60,5 +60,5 @@ if (PATCHING_ERROR)
 
     message(FATAL_ERROR "Failed to patch files with error ${PATCHING_ERROR}: ${CONSOLE_OUTPUT}")
 else()
-    file(WRITE ${PATCH_FILE} "${REQUIRED_VERSION}")
+    file(WRITE ${PATCH_FILE} "${PATCH_ID}")
 endif()

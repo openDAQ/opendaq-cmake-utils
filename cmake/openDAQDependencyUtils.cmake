@@ -39,6 +39,46 @@ macro(opendaq_check_dependency)
 endmacro()
 
 #
+# opendaq_remove_stale_patched_dependency(name patch_id)
+#
+# Fetched sources keep the patches applied to them, recorded in their .patched file. CMake cannot
+# update such sources to another version, and with other patches they would keep the old ones.
+# This function removes the fetched sources of 'name' and their sub-build when .patched records
+# another 'patch_id', so that FetchContent fetches and patches them again. It keeps the sources
+# when FetchContent would not fetch them again: when they are given from outside, already populated
+# by an earlier declaration, which wins, or when FetchContent is fully disconnected.
+#
+function(opendaq_remove_stale_patched_dependency NAME PATCH_ID)
+    if (FETCHCONTENT_FULLY_DISCONNECTED)
+        return()
+    endif()
+
+    string(TOUPPER "${NAME}" NAME_UPPER)
+    if (FETCHCONTENT_SOURCE_DIR_${NAME_UPPER})
+        return()
+    endif()
+
+    FetchContent_GetProperties(${NAME})
+    string(TOLOWER "${NAME}" NAME_LOWER)
+    if (${NAME_LOWER}_POPULATED)
+        return()
+    endif()
+
+    opendaq_get_custom_fetch_content_params(${NAME} FC_PARAMS)
+    cmake_parse_arguments(FC "" "DOWNLOAD_DIR;SOURCE_DIR;SUBBUILD_DIR" "" ${FC_PARAMS})
+
+    if (NOT EXISTS "${FC_SOURCE_DIR}/.patched")
+        return()
+    endif()
+
+    file(READ "${FC_SOURCE_DIR}/.patched" PATCHED_ID)
+    if (NOT PATCHED_ID STREQUAL PATCH_ID)
+        message(STATUS "Removing ${NAME} sources patched for another version or with other patches")
+        file(REMOVE_RECURSE "${FC_SOURCE_DIR}" "${FC_SUBBUILD_DIR}")
+    endif()
+endfunction()
+
+#
 # opendaq_dependency(
 #     NAME                depname             # name for find_package()
 #     REQUIRED_VERSION    1.2.3               # minimum version number for find_package() and/or pkgconfig
@@ -153,6 +193,14 @@ macro(opendaq_dependency)
 
         opendaq_get_custom_fetch_content_params(${OPENDAQ_DEP_NAME} FC_PARAMS)
 
+        # the source and the patches applied to it, as .patched records them
+        set(OPENDAQ_DEP_PATCH_ID "${OPENDAQ_DEP_GIT_REPOSITORY}${OPENDAQ_DEP_URL} ${OPENDAQ_DEP_GIT_REF}${OPENDAQ_DEP_URL_HASH}")
+        foreach(OPENDAQ_DEP_PATCH_FILE ${OPENDAQ_DEP_PATCH_FILES})
+            file(SHA256 "${OPENDAQ_DEP_PATCH_FILE}" OPENDAQ_DEP_PATCH_HASH)
+            string(APPEND OPENDAQ_DEP_PATCH_ID " ${OPENDAQ_DEP_PATCH_HASH}")
+        endforeach()
+        opendaq_remove_stale_patched_dependency(${OPENDAQ_DEP_NAME} "${OPENDAQ_DEP_PATCH_ID}")
+
         # add a patch command if any patches specified
         set(PATCH_PARAMS)
         if (OPENDAQ_DEP_PATCH_FILES)
@@ -160,7 +208,7 @@ macro(opendaq_dependency)
             set(PATCH_PARAMS PATCH_COMMAND
                 ${CMAKE_COMMAND}
                     -DPATCHES=${PATCHES}
-                    -DREQUIRED_VERSION=${OPENDAQ_DEP_FETCH_VERSION}
+                    "-DPATCH_ID=${OPENDAQ_DEP_PATCH_ID}"
                     -DGIT_EXECUTABLE=${GIT_EXECUTABLE}
                     -P ${opendaq_dependency_patch_script_dir}/patch.cmake
                     ${PATCH_FILES})
