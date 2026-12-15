@@ -1,0 +1,76 @@
+diff --git a/crypto/build.info b/crypto/build.info
+index 058bcc5..c86f197 100644
+--- a/crypto/build.info
++++ b/crypto/build.info
+@@ -143,3 +143,6 @@ GENERATE[loongarch64cpuid.s]=loongarch64cpuid.pl
+ IF[{- $config{target} =~ /^(?:Cygwin|mingw|VC-|BC-)/ -}]
+   SHARED_SOURCE[../libcrypto]=dllmain.c
+ ENDIF
++IF[{- $config{target} =~ /^VC-/ -}]
++  SOURCE[../libcrypto]=opendaq_thread_exit.c
++ENDIF
+diff --git a/crypto/init.c b/crypto/init.c
+index 4ebd44f..8aaa199 100644
+--- a/crypto/init.c
++++ b/crypto/init.c
+@@ -36,6 +36,15 @@
+ #include "crypto/ctype.h"
+ #include "sslerr.h"
+ 
++/* openDAQ: keeps the thread exit callback of opendaq_thread_exit.c in every image linking libcrypto */
++#if defined(_WIN32) && defined(OPENDAQ_OPENSSL_STATIC_THREAD_EXIT)
++# ifdef _WIN64
++#  pragma comment(linker, "/INCLUDE:opendaq_openssl_tls_callback")
++# else
++#  pragma comment(linker, "/INCLUDE:_opendaq_openssl_tls_callback")
++# endif
++#endif
++
+ static int stopped = 0;
+ static uint64_t optsdone = 0;
+ 
+diff --git a/crypto/opendaq_thread_exit.c b/crypto/opendaq_thread_exit.c
+new file mode 100644
+index 0000000..150cc36
+--- /dev/null
++++ b/crypto/opendaq_thread_exit.c
+@@ -0,0 +1,39 @@
++/*
++ * openDAQ: a static libcrypto on Windows gets no DLL_THREAD_DETACH of its own (dllmain.c is only in
++ * the shared library), so the resources it keeps per thread are not freed when a thread exits; see
++ * the NOTES of OPENSSL_init_crypto(3). A TLS callback of the image that links this libcrypto does
++ * what dllmain.c does. crypto/init.c refers to it, so that the linker keeps this object.
++ */
++
++#include <openssl/crypto.h>
++
++#if defined(_WIN32) && defined(OPENDAQ_OPENSSL_STATIC_THREAD_EXIT)
++# include <windows.h>
++
++static void NTAPI opendaq_openssl_thread_exit(PVOID module, DWORD reason, PVOID reserved)
++{
++    (void)module;
++    (void)reserved;
++    if (reason == DLL_THREAD_DETACH)
++        OPENSSL_thread_stop();
++}
++
++/*
++ * The loader calls the callbacks in .CRT$XLA to .CRT$XLZ in name order. .CRT$XLY comes after the
++ * C runtime's own callback for thread_local destructors (.CRT$XLD), which may still use OpenSSL.
++ */
++# ifdef _WIN64
++#  pragma comment(linker, "/INCLUDE:_tls_used")
++#  pragma const_seg(".CRT$XLY")
++const PIMAGE_TLS_CALLBACK opendaq_openssl_tls_callback = opendaq_openssl_thread_exit;
++#  pragma const_seg()
++# else
++#  pragma comment(linker, "/INCLUDE:__tls_used")
++#  pragma data_seg(".CRT$XLY")
++PIMAGE_TLS_CALLBACK opendaq_openssl_tls_callback = opendaq_openssl_thread_exit;
++#  pragma data_seg()
++# endif
++
++#else
++typedef int opendaq_openssl_thread_exit_unused;
++#endif

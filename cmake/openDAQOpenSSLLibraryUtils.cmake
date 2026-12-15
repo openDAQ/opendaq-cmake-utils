@@ -1,5 +1,8 @@
 include(FetchContent)
 
+# the patches applied to the fetched OpenSSL, a directory per OpenSSL version, next to this file
+set(opendaq_openssl_patches_dir ${CMAKE_CURRENT_LIST_DIR}/patches/openssl CACHE INTERNAL "")
+
 #
 # opendaq_complete_openssl_dependency()
 #
@@ -67,12 +70,20 @@ function(opendaq_complete_openssl_dependency)
         _opendaq_openssl_forget_found_paths("")
     endif()
 
+    file(GLOB patch_files "${opendaq_openssl_patches_dir}/${OPENDAQ_OPENSSL_VERSION}/*.patch")
+    list(SORT patch_files)
+    # patch.cmake applies the patches with git, which a project need not have looked for
+    if (patch_files AND NOT GIT_EXECUTABLE)
+        find_package(Git REQUIRED)
+    endif()
+
     string(TIMESTAMP fetch_start "%s")
     opendaq_dependency(
         NAME                OpenSSL
         REQUIRED_VERSION    "${OPENDAQ_OPENSSL_REQUIRED_VERSION}"
         URL                 "${OPENDAQ_OPENSSL_DOWNLOAD_URL}"
         URL_HASH            "${OPENDAQ_OPENSSL_DOWNLOAD_URL_HASH}"
+        PATCH_FILES         ${patch_files}
     )
     string(TIMESTAMP fetch_end "%s")
 
@@ -95,6 +106,10 @@ function(opendaq_complete_openssl_dependency)
 
     # what the installed OpenSSL was built from and with: a change rebuilds it
     set(build_key "${OPENDAQ_OPENSSL_DOWNLOAD_URL_HASH}|${targets}|${configure_args}|${CMAKE_CXX_COMPILER}")
+    foreach(patch_file IN LISTS patch_files)
+        file(SHA256 "${patch_file}" patch_hash)
+        string(APPEND build_key "|${patch_hash}")
+    endforeach()
     set(stamp_file "${install_dir}/opendaq-build.stamp")
     set(build_seconds 0)
     if (EXISTS "${stamp_file}")
@@ -172,6 +187,19 @@ function(_opendaq_openssl_msvc_abi OUT)
     endif()
 endfunction()
 
+# Whether a Linux build is for 32-bit x86. A 32-bit openDAQ build sets the processor to i386 and may
+# pass -m32 only to the compilation, after the compiler checks, which then report 64-bit pointers.
+function(_opendaq_openssl_linux_x86_32 OUT)
+    string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" processor)
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux"
+            AND (processor MATCHES "^(i.86|x86)$"
+                 OR (processor MATCHES "^(x86_64|amd64)$" AND (CMAKE_SIZEOF_VOID_P EQUAL 4 OR OPENDAQ_FORCE_COMPILE_32BIT))))
+        set(${OUT} TRUE PARENT_SCOPE)
+    else()
+        set(${OUT} FALSE PARENT_SCOPE)
+    endif()
+endfunction()
+
 # Target architecture of a Windows build as vcvarsall.bat names it: x64, x86 or arm64. Compilers other
 # than MSVC may not report CMAKE_CXX_COMPILER_ARCHITECTURE_ID, so the processor is the fallback.
 function(_opendaq_openssl_windows_arch OUT)
@@ -225,12 +253,11 @@ function(_opendaq_openssl_configure_targets OUT_TARGETS)
         endforeach()
     elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" processor)
-        if (processor MATCHES "^(x86_64|amd64|i.86|x86)$")
-            if (CMAKE_SIZEOF_VOID_P EQUAL 4)
-                set(targets linux-x86)
-            else()
-                set(targets linux-x86_64)
-            endif()
+        _opendaq_openssl_linux_x86_32(x86_32)
+        if (x86_32)
+            set(targets linux-x86)
+        elseif (processor MATCHES "^(x86_64|amd64)$")
+            set(targets linux-x86_64)
         elseif (processor MATCHES "^(aarch64|arm64)$" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
             set(targets linux-aarch64)
         elseif (processor MATCHES "^(arm|aarch64)")
@@ -260,6 +287,9 @@ function(_opendaq_openssl_configure_arguments OUT_ARGS)
     # standard folders OpenSSL uses without a prefix, which only administrators can write.
     _opendaq_openssl_msvc_abi(msvc_abi)
     if (msvc_abi)
+        # turns on the thread exit callback of the patch in patches/openssl
+        list(APPEND args -DOPENDAQ_OPENSSL_STATIC_THREAD_EXIT)
+
         _opendaq_openssl_windows_arch(arch)
         if (arch STREQUAL "x86")
             list(APPEND args "--openssldir=C:/Program Files (x86)/Common Files/SSL")
@@ -291,7 +321,8 @@ function(_opendaq_openssl_configure_arguments OUT_ARGS)
         # has no --exclude-libs
         list(APPEND args -fvisibility=hidden)
 
-        if (CMAKE_SIZEOF_VOID_P EQUAL 4 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
+        _opendaq_openssl_linux_x86_32(x86_32)
+        if (x86_32)
             list(APPEND args -m32)
         endif()
 
@@ -487,9 +518,15 @@ function(_opendaq_openssl_build PERL SOURCE_DIR BUILD_DIR PREFIX TARGET CONFIGUR
         file(TO_NATIVE_PATH "${perl_dir}" perl_dir)
         file(TO_NATIVE_PATH "${nasm_dir}" nasm_dir)
         set(script "${BUILD_DIR}/opendaq-build.bat")
+        # Configure takes the compiler and its flags from these variables when they are set, e.g. CC for
+        # clang or icx, whose MSVC targets link this build; it is made by the MSVC tools of the environment
+        set(compiler_variables CC CXX CPP CFLAGS CXXFLAGS CPPFLAGS LDFLAGS LDLIBS AR ARFLAGS AS ASFLAGS LD RC RCFLAGS
+                               MT MTFLAGS CROSS_COMPILE)
+        list(JOIN compiler_variables " " compiler_variables)
         file(WRITE "${script}"
             "@echo off\n"
             "${environment}"
+            "for %%v in (${compiler_variables}) do set \"%%v=\"\n"
             "set PATH=${nasm_dir};${perl_dir};%PATH%\n"
             "${quoted} || exit /b 1\n"
             "nmake /nologo build_libs || exit /b 1\n"
