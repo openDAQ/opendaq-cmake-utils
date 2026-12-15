@@ -146,6 +146,16 @@ function(opendaq_complete_openssl_dependency)
     set(OPENSSL_ROOT_DIR "${install_dir}" CACHE PATH "OpenSSL built by opendaq_complete_openssl_dependency()" FORCE)
     set(OPENSSL_USE_STATIC_LIBS ON CACHE BOOL "Link OpenSSL statically" FORCE)
 
+    # With OPENSSL_USE_STATIC_LIBS, FindOpenSSL looks for .lib files only when MSVC is set. Clang with
+    # an MSVC target does not set it, so FindOpenSSL looks for libcrypto.a there and finds nothing.
+    # Give it the libraries through the cache variables of its branch for such compilers.
+    # Every later find_package(OpenSSL) reuses them, as it does the paths it finds itself.
+    _opendaq_openssl_msvc_abi(msvc_abi)
+    if (msvc_abi AND NOT MSVC)
+        set(LIB_EAY "${install_dir}/lib/libcrypto.lib" CACHE FILEPATH "OpenSSL crypto library" FORCE)
+        set(SSL_EAY "${install_dir}/lib/libssl.lib" CACHE FILEPATH "OpenSSL SSL library" FORCE)
+    endif()
+
     find_package(OpenSSL "${OPENDAQ_OPENSSL_VERSION}" EXACT REQUIRED)
     cmake_path(IS_PREFIX install_dir "${OPENSSL_INCLUDE_DIR}" found_ours)
     if (NOT found_ours)
