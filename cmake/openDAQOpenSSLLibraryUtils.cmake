@@ -297,8 +297,8 @@ function(_opendaq_openssl_configure_arguments OUT_ARGS)
     # standard folders OpenSSL uses without a prefix, which only administrators can write.
     _opendaq_openssl_msvc_abi(msvc_abi)
     if (msvc_abi)
-        # turns on the thread exit callback of the patch in patches/openssl
-        list(APPEND args -DOPENDAQ_OPENSSL_STATIC_THREAD_EXIT)
+        # turns on the TLS callback of the patch in patches/openssl: thread exit and process heap
+        list(APPEND args -DOPENDAQ_OPENSSL_STATIC_WINDOWS)
 
         _opendaq_openssl_windows_arch(arch)
         if (arch STREQUAL "x86")
