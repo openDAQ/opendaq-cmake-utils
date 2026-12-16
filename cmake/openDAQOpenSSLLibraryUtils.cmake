@@ -10,9 +10,10 @@ set(opendaq_openssl_patches_dir ${CMAKE_CURRENT_LIST_DIR}/patches/openssl CACHE 
 #
 # With OPENDAQ_ALWAYS_FETCH_OPENSSL off (its default is OPENDAQ_ALWAYS_FETCH_DEPENDENCIES), an
 # installed OpenSSL >= OPENDAQ_OPENSSL_REQUIRED_VERSION is used when found. Otherwise the OpenSSL
-# archive at OPENDAQ_OPENSSL_DOWNLOAD_URL is fetched, built and installed into the build tree, and
-# OPENSSL_ROOT_DIR points at it. The tools the build needs and does not find are fetched as well:
-# Perl and NASM on Windows.
+# archive at OPENDAQ_OPENSSL_DOWNLOAD_URL is fetched, built as static libraries and installed into
+# the build tree, and OPENSSL_ROOT_DIR points at it. It is always linked statically:
+# OPENDAQ_LINK_3RD_PARTY_LIBS_STATICALY does not apply to it. The tools the build needs and does not
+# find are fetched as well: Perl and NASM on Windows.
 #
 # Only the first call of a configure run does anything, so every project that needs OpenSSL calls
 # it, whether it is built alone or inside a super-build.
@@ -21,10 +22,6 @@ function(opendaq_complete_openssl_dependency)
     get_property(already_provided GLOBAL PROPERTY OPENDAQ_OPENSSL_PROVIDED)
     if (already_provided)
         return()
-    endif()
-
-    if (NOT DEFINED OPENDAQ_LINK_3RD_PARTY_LIBS_STATICALY)
-        set(OPENDAQ_LINK_3RD_PARTY_LIBS_STATICALY ON)
     endif()
 
     set(OPENDAQ_OPENSSL_REQUIRED_VERSION "1.1.1"
@@ -91,11 +88,6 @@ function(opendaq_complete_openssl_dependency)
         message(STATUS "Using the installed OpenSSL ${OPENSSL_VERSION} at ${OPENSSL_INCLUDE_DIR}")
         set_property(GLOBAL PROPERTY OPENDAQ_OPENSSL_PROVIDED TRUE)
         return()
-    endif()
-
-    if (NOT OPENDAQ_LINK_3RD_PARTY_LIBS_STATICALY)
-        message(WARNING "A shared build of the fetched OpenSSL is not available yet: it is linked statically. "
-                        "Set OPENDAQ_ALWAYS_FETCH_OPENSSL=OFF to link an installed OpenSSL dynamically.")
     endif()
 
     FetchContent_GetProperties(OpenSSL SOURCE_DIR source_dir)
