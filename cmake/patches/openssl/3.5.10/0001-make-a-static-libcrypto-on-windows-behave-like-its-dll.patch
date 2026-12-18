@@ -1,0 +1,120 @@
+diff --git a/crypto/build.info b/crypto/build.info
+index 058bcc5..5e41e5f 100644
+--- a/crypto/build.info
++++ b/crypto/build.info
+@@ -143,3 +143,6 @@ GENERATE[loongarch64cpuid.s]=loongarch64cpuid.pl
+ IF[{- $config{target} =~ /^(?:Cygwin|mingw|VC-|BC-)/ -}]
+   SHARED_SOURCE[../libcrypto]=dllmain.c
+ ENDIF
++IF[{- $config{target} =~ /^VC-/ -}]
++  SOURCE[../libcrypto]=opendaq_static_windows.c
++ENDIF
+diff --git a/crypto/init.c b/crypto/init.c
+index 4ebd44f..e862b66 100644
+--- a/crypto/init.c
++++ b/crypto/init.c
+@@ -36,6 +36,15 @@
+ #include "crypto/ctype.h"
+ #include "sslerr.h"
+ 
++/* openDAQ: keeps the TLS callback of opendaq_static_windows.c in every image linking libcrypto */
++#if defined(_WIN32) && defined(OPENDAQ_OPENSSL_STATIC_WINDOWS)
++# ifdef _WIN64
++#  pragma comment(linker, "/INCLUDE:opendaq_openssl_tls_callback")
++# else
++#  pragma comment(linker, "/INCLUDE:_opendaq_openssl_tls_callback")
++# endif
++#endif
++
+ static int stopped = 0;
+ static uint64_t optsdone = 0;
+ 
+diff --git a/crypto/opendaq_static_windows.c b/crypto/opendaq_static_windows.c
+new file mode 100644
+index 0000000..ea738a2
+--- /dev/null
++++ b/crypto/opendaq_static_windows.c
+@@ -0,0 +1,83 @@
++/*
++ * openDAQ: a TLS callback of the image that links this static libcrypto makes it behave like its DLL.
++ * crypto/init.c refers to the callback, so that the linker keeps this object.
++ *
++ * - Thread exit. A static libcrypto gets no DLL_THREAD_DETACH of its own: dllmain.c is only in the
++ *   shared library. So the resources it keeps per thread are not freed when a thread exits; see the
++ *   NOTES of OPENSSL_init_crypto(3). The callback does what dllmain.c does.
++ * - Process heap. libcrypto keeps caches and the error buffers of each thread for the life of the
++ *   process or thread. In a debug build of the image they are in the debug heap of the C runtime, and
++ *   leak checks that compare two points of the program count them. The DLL allocated from its own
++ *   C runtime, out of sight of those checks. The callback points the allocator of libcrypto at the
++ *   process heap, the heap the release C runtime allocates from as well. It runs on image load,
++ *   before anything uses libcrypto: CRYPTO_set_mem_functions() works only before the first allocation.
++ *   Memory of libcrypto must be freed by libcrypto, and memory freed by it must come from it, as its
++ *   API requires anyway.
++ */
++
++#include <openssl/crypto.h>
++
++#if defined(_WIN32) && defined(OPENDAQ_OPENSSL_STATIC_WINDOWS)
++# include <windows.h>
++
++/* like the default CRYPTO_malloc(): no memory for a size of 0 */
++static void *opendaq_openssl_heap_malloc(size_t num, const char *file, int line)
++{
++    (void)file;
++    (void)line;
++    return num == 0 ? NULL : HeapAlloc(GetProcessHeap(), 0, num);
++}
++
++static void opendaq_openssl_heap_free(void *ptr, const char *file, int line)
++{
++    (void)file;
++    (void)line;
++    if (ptr != NULL)
++        HeapFree(GetProcessHeap(), 0, ptr);
++}
++
++/* like realloc(): HeapReAlloc() takes no NULL block, and on failure the block stays as it was */
++static void *opendaq_openssl_heap_realloc(void *ptr, size_t num, const char *file, int line)
++{
++    if (ptr == NULL)
++        return opendaq_openssl_heap_malloc(num, file, line);
++    if (num == 0) {
++        opendaq_openssl_heap_free(ptr, file, line);
++        return NULL;
++    }
++    return HeapReAlloc(GetProcessHeap(), 0, ptr, num);
++}
++
++static void NTAPI opendaq_openssl_tls_event(PVOID module, DWORD reason, PVOID reserved)
++{
++    (void)module;
++    (void)reserved;
++    if (reason == DLL_PROCESS_ATTACH)
++        CRYPTO_set_mem_functions(opendaq_openssl_heap_malloc, opendaq_openssl_heap_realloc,
++                                 opendaq_openssl_heap_free);
++    else if (reason == DLL_THREAD_DETACH)
++        OPENSSL_thread_stop();
++}
++
++/*
++ * The loader calls the callbacks in .CRT$XLA to .CRT$XLZ in name order. .CRT$XLY comes after the
++ * C runtime's own callback for thread_local destructors (.CRT$XLD), which may still use OpenSSL.
++ */
++# ifdef _WIN64
++#  pragma comment(linker, "/INCLUDE:_tls_used")
++#  pragma const_seg(".CRT$XLY")
++const PIMAGE_TLS_CALLBACK opendaq_openssl_tls_callback = opendaq_openssl_tls_event;
++#  pragma const_seg()
++# else
++#  pragma comment(linker, "/INCLUDE:__tls_used")
++#  pragma data_seg(".CRT$XLY")
++PIMAGE_TLS_CALLBACK opendaq_openssl_tls_callback = opendaq_openssl_tls_event;
++#  pragma data_seg()
++# endif
++
++#else
++
++/* ISO C forbids an empty translation unit */
++typedef int opendaq_openssl_static_windows_unused;
++
++#endif

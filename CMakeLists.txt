@@ -14,6 +14,7 @@ include(openDAQBuildOptionsUtils)
 include(openDAQDependencyUtils)
 include(openDAQResourcesUtils)
 include(openDAQBoostLibraryUtils)
+include(openDAQOpenSSLLibraryUtils)
 include(openDAQModuleUtils)
 include(openDAQPackagingUtils)
 
