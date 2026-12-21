@@ -8,12 +8,13 @@ set(opendaq_openssl_patches_dir ${CMAKE_CURRENT_LIST_DIR}/patches/openssl CACHE 
 #
 # Provides OpenSSL to every later find_package(OpenSSL) of the configure run.
 #
-# With OPENDAQ_ALWAYS_FETCH_OPENSSL off (its default is OPENDAQ_ALWAYS_FETCH_DEPENDENCIES), an
-# installed OpenSSL >= OPENDAQ_OPENSSL_REQUIRED_VERSION is used when found. Otherwise the OpenSSL
-# archive at OPENDAQ_OPENSSL_DOWNLOAD_URL is fetched, built as static libraries and installed into
-# the build tree, and OPENSSL_ROOT_DIR points at it. It is always linked statically:
-# OPENDAQ_LINK_3RD_PARTY_LIBS_STATICALY does not apply to it. The tools the build needs and does not
-# find are fetched as well: Perl and NASM on Windows.
+# With OPENDAQ_LINK_3RD_PARTY_LIBS_STATICALY (ON when not defined) and OPENDAQ_ALWAYS_FETCH_OPENSSL
+# (its default is OPENDAQ_ALWAYS_FETCH_DEPENDENCIES) off, an installed OpenSSL
+# >= OPENDAQ_OPENSSL_REQUIRED_VERSION is used when found. Otherwise the OpenSSL archive at
+# OPENDAQ_OPENSSL_DOWNLOAD_URL is fetched, built as static libraries and installed into the build
+# tree, and OPENSSL_ROOT_DIR points at it. This OpenSSL is linked statically even with
+# OPENDAQ_LINK_3RD_PARTY_LIBS_STATICALY off. The tools the build needs and does not find are fetched
+# as well: Perl and NASM on Windows.
 #
 # Only the first call of a configure run does anything, so every project that needs OpenSSL calls
 # it, whether it is built alone or inside a super-build.
@@ -60,6 +61,15 @@ function(opendaq_complete_openssl_dependency)
         "Ignore any installed OpenSSL and always build from source"
         ${OPENDAQ_ALWAYS_FETCH_DEPENDENCIES})
 
+    # fallback to the default if the option is not defined, e.g. when building with installed opendaq
+    if (NOT DEFINED OPENDAQ_LINK_3RD_PARTY_LIBS_STATICALY)
+        set(OPENDAQ_LINK_3RD_PARTY_LIBS_STATICALY ON)
+    endif()
+
+    if (OPENDAQ_LINK_3RD_PARTY_LIBS_STATICALY)
+        set(OPENDAQ_ALWAYS_FETCH_OPENSSL ON)
+    endif()
+
     # an earlier configure of this tree may have pointed find_package(OpenSSL) at the built OpenSSL
     if (NOT OPENDAQ_ALWAYS_FETCH_OPENSSL AND "${OPENSSL_ROOT_DIR}" STREQUAL "${install_dir}")
         unset(OPENSSL_ROOT_DIR CACHE)
@@ -88,6 +98,13 @@ function(opendaq_complete_openssl_dependency)
         message(STATUS "Using the installed OpenSSL ${OPENSSL_VERSION} at ${OPENSSL_INCLUDE_DIR}")
         set_property(GLOBAL PROPERTY OPENDAQ_OPENSSL_PROVIDED TRUE)
         return()
+    endif()
+
+    if (OPENDAQ_LINK_3RD_PARTY_LIBS_STATICALY)
+        message(STATUS "Linking OpenSSL statically")
+    else()
+        message(STATUS "Linking OpenSSL statically: OpenSSL built from source is static only; "
+                       "OPENDAQ_LINK_3RD_PARTY_LIBS_STATICALY=OFF applies to an installed OpenSSL")
     endif()
 
     FetchContent_GetProperties(OpenSSL SOURCE_DIR source_dir)
